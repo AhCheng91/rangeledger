@@ -9,6 +9,11 @@ by Jupiter, and every fee assumption is labelled with where the number came from
 > **Data by CoinGecko API.** Pool discovery, OHLCV, volume, TVL and trades come from the
 > CoinGecko onchain API. See [attribution](#attribution).
 
+**▶ Demo video (86s):** [YouTube](https://youtu.be/Vl8dYhfarko) · [X / Twitter](https://x.com/jaycee9178/status/2130220672714514755)
+— pool discovery, a 7-day backtest, the range scan, the venue comparison and the Blink memo,
+with English narration. Built for the Solana × CoinGecko *Long Tail: Trading & Financial Markets*
+hackathon.
+
 ![RangeLedger desk](screenshots/01-overview.png)
 
 ---
