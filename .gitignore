@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Secrets — never commit
+.env
+.env.local
+.env.*.local
+
+# Test / tooling artifacts
+coverage/
+*.log
+.DS_Store
+screenshots/*.tmp.png
+/tmp/
+
+# Demo video artifacts (recording tooling + renders)
+demo-video/
+*.mp4

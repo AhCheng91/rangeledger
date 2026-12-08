@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RangeLedger — Solana LP range backtester</title>
+  <meta name="description" content="Plan and backtest Solana concentrated-liquidity positions with CoinGecko pool data, Solana RPC verification and Jupiter slippage." />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <a class="skip" href="#desk">Skip to desk</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 128 128" aria-hidden="true">
+        <rect width="128" height="128" rx="28" fill="#0B1220"/>
+        <path d="M22 86h84" stroke="#1E2A3A" stroke-width="2"/>
+        <rect x="30" y="46" width="68" height="28" rx="6" fill="#2FE3B6" fill-opacity="0.12" stroke="#2FE3B6" stroke-opacity="0.55" stroke-width="2"/>
+        <path d="M22 60c14 0 18-16 30-16s14 24 26 24 16-30 28-30" stroke="#2FE3B6" stroke-width="4" stroke-linecap="round"/>
+        <circle cx="76" cy="44" r="5" fill="#2FE3B6"/>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">RangeLedger</span>
+        <span class="brand-sub">Solana CLMM position desk</span>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="status" id="chain-status" title="Solana RPC status">
+        <span class="dot dot-wait" id="rpc-dot"></span>
+        <span id="rpc-label">connecting</span>
+      </div>
+      <div class="cg-badge" title="Market and pool data from the CoinGecko API">
+        <span class="cg-glyph">CG</span> Data by CoinGecko API
+      </div>
+    </div>
+  </header>
+
+  <main id="desk">
+    <section class="controlbar" aria-label="Position parameters">
+      <div class="pair-block">
+        <div class="pair-chips" id="pair-chips" role="tablist" aria-label="Pair presets"></div>
+        <form class="custom-form" id="custom-form" autocomplete="off">
+          <input id="custom-query" name="query" type="text" spellcheck="false"
+                 placeholder="Pool address, token mint or pair (e.g. SOL/USDC)" aria-label="Custom pool, token or pair" />
+          <button class="btn-ghost" type="submit">Load</button>
+        </form>
+      </div>
+
+      <div class="param-block">
+        <label class="field">
+          <span class="field-label">Capital</span>
+          <div class="input-wrap">
+            <span class="prefix">$</span>
+            <input id="capital" type="number" min="50" step="500" value="10000" inputmode="numeric" aria-label="Position size in USD" />
+          </div>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Lookback</span>
+          <select id="lookback" aria-label="Backtest lookaback">
+            <option value="7">7 days</option>
+            <option value="14">14 days</option>
+            <option value="30" selected>30 days</option>
+          </select>
+        </label>
+
+        <div class="field">
+          <span class="field-label">Range</span>
+          <div class="range-chips" id="range-chips" role="group" aria-label="LP range width"></div>
+        </div>
+
+        <button class="btn-primary" id="run-btn" type="button">
+          <span class="btn-label">Run backtest</span>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </section>
+
+    <div id="error-banner" class="error-banner" hidden role="alert"></div>
+
+    <section id="pool-picker" class="pool-picker" hidden aria-label="Matching pools">
+      <div class="picker-head">
+        <span>Pools found</span>
+        <button class="btn-link" id="picker-close" type="button">dismiss</button>
+      </div>
+      <div class="picker-list" id="picker-list"></div>
+    </section>
+
+    <section class="hero" id="hero" aria-live="polite">
+      <div class="hero-id">
+        <div class="hero-title">
+          <h1 id="pair-title">SOL / USDC</h1>
+          <span class="dex-tag" id="dex-tag">Orca</span>
+          <span class="src-tag" id="fee-src-tag">onchain fee</span>
+        </div>
+        <button class="addr" id="pool-addr" type="button" title="Copy pool address">—</button>
+      </div>
+      <div class="hero-stats" id="hero-stats"></div>
+    </section>
+
+    <section class="kpis" id="kpis" aria-label="Backtest results"></section>
+
+    <div class="grid">
+      <div class="col-main">
+        <figure class="panel chart-panel">
+          <figcaption class="panel-head">
+            <div>
+              <h2>Price vs. chosen range</h2>
+              <p class="muted" id="chart1-sub">Hourly pool price, shaded band = your LP range</p>
+            </div>
+            <div class="legend">
+              <span class="lg"><i class="sw sw-price"></i>Price</span>
+              <span class="lg"><i class="sw sw-range"></i>In range</span>
+              <span class="lg"><i class="sw sw-out"></i>Out of range</span>
+            </div>
+          </figcaption>
+          <div class="chart-wrap" id="chart-price">
+            <div class="chart-tip" id="tip-price" hidden></div>
+          </div>
+        </figure>
+
+        <figure class="panel chart-panel">
+          <figcaption class="panel-head">
+            <div>
+              <h2>Cumulative fees vs. impermanent loss</h2>
+              <p class="muted">USD, vs. simply holding the entry amounts</p>
+            </div>
+            <div class="legend">
+              <span class="lg"><i class="sw sw-fee"></i>Fees</span>
+              <span class="lg"><i class="sw sw-il"></i>IL</span>
+              <span class="lg"><i class="sw sw-net"></i>Net PnL</span>
+            </div>
+          </figcaption>
+          <div class="chart-wrap" id="chart-pnl">
+            <div class="chart-tip" id="tip-pnl" hidden></div>
+          </div>
+        </figure>
+
+        <section class="panel scan-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Range scan</h2>
+              <p class="muted">Same capital, same fees — which band would have paid best over the lookback (before slippage)</p>
+            </div>
+            <span class="pill" id="scan-best">—</span>
+          </div>
+          <div class="table-wrap">
+            <table class="table" id="scan-table">
+              <thead>
+                <tr><th>Range</th><th>Lower / upper</th><th>Fees</th><th>IL</th><th>Time in range</th><th>Net APR*</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="footnote">*Annualized net return before entry/exit slippage; the KPI above includes the Jupiter-measured slippage for the selected range.</p>
+        </section>
+
+        <section class="panel stress-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Scenario stress test</h2>
+              <p class="muted">What the same position returns if price moves from today's level</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="table" id="stress-table">
+              <thead>
+                <tr>
+                  <th>Price move</th><th>Price</th><th>Position value</th><th>HODL</th>
+                  <th>IL</th><th>Fees</th><th>Net PnL</th><th>Net %</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <aside class="col-side">
+        <section class="panel">
+          <div class="panel-head"><div><h2>Risk read-out</h2><p class="muted">Scored on liquidity, turnover, volatility and time in range</p></div></div>
+          <div class="risk" id="risk-panel"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head"><div><h2>Fee model</h2><p class="muted">How fee income was calculated</p></div></div>
+          <dl class="kv" id="fee-model"></dl>
+          <p class="footnote" id="fee-notes"></p>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head"><div><h2>Position at entry</h2><p class="muted">What the capital becomes on day one</p></div></div>
+          <dl class="kv" id="position-panel"></dl>
+          <p class="verify-note" id="data-source"></p>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head"><div><h2>Solana verification</h2><p class="muted">Read directly from mainnet RPC</p></div></div>
+          <div id="onchain-panel"></div>
+        </section>
+
+        <section class="panel warn-panel" id="warn-panel" hidden>
+          <div class="panel-head"><div><h2>Data warnings</h2></div></div>
+          <ul class="warn-list" id="warn-list"></ul>
+        </section>
+      </aside>
+    </div>
+
+    <section class="panel compare-panel">
+      <div class="panel-head">
+        <div>
+          <h2>Pool comparison matrix</h2>
+          <p class="muted" id="compare-sub">Same pair, same capital, same range — Raydium vs Orca vs Meteora</p>
+        </div>
+        <div class="compare-actions">
+          <span class="pill" id="compare-count">—</span>
+          <button class="btn-ghost" id="refresh-compare" type="button">Refresh</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="table compare-table" id="compare-table">
+          <thead>
+            <tr>
+              <th>Venue / pool</th><th>TVL</th><th>24h vol</th><th>Fee tier</th><th>Gross fee APR</th>
+              <th>IL</th><th>Time in range</th><th>Slippage</th><th>Net APR</th><th>Risk</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="grid2">
+      <section class="panel blink-panel">
+        <div class="panel-head">
+          <div>
+            <h2>Record the plan on Solana</h2>
+            <p class="muted">Solana Action / Blink — a 0-value memo transaction, nothing is spent</p>
+          </div>
+          <span class="pill pill-sol">Blink</span>
+        </div>
+        <p class="blink-copy">
+          Blinks let any wallet (or a Blink-aware client) fetch this plan and sign one memo transaction that
+          timestamps the pool, range, net-APR estimate and a SHA-256 plan hash onchain. No tokens move.
+        </p>
+        <div class="blink-grid">
+          <div class="blink-field"><span>Action endpoint</span><code id="blink-endpoint">/api/actions/lp-plan</code></div>
+          <div class="blink-field"><span>Fee payer used for preview</span><code id="blink-account">4S9tXLuSmcdMEbLtNxgWokBhcVmaoQQR8zv7svaYh7nP</code></div>
+        </div>
+        <div class="blink-actions">
+          <button class="btn-primary" id="blink-btn" type="button">Build unsigned memo tx</button>
+          <button class="btn-link" id="blink-copy" type="button">Copy action URL</button>
+        </div>
+        <pre class="memo" id="blink-out" hidden></pre>
+      </section>
+
+      <section class="panel method-panel">
+        <div class="panel-head"><div><h2>Method &amp; assumptions</h2><p class="muted">Every number is reproducible from the formula below</p></div></div>
+        <ul class="method-list">
+          <li><strong>Position value</strong><code>V(P) = L · (2√P − √Pa − P/√Pb)</code> for a CLMM range [Pa, Pb]; <code>L = C / (2√P₀ − √Pa − P₀/√Pb)</code>.</li>
+          <li><strong>Fee income</strong><code>Σ volume_t · fee_tier · share · inRange_t</code>, where <code>share = C / TVL × density(range) / density(realized range)</code>, capped at 50%.</li>
+          <li><strong>Impermanent loss</strong> = position value − value of holding the entry amounts, at the same price.</li>
+          <li><strong>Slippage</strong> = live Jupiter price impact on the entry (half the capital) and exit (base leg) swaps.</li>
+          <li><strong>Net PnL</strong> = price P&amp;L + fees + IL − slippage. No leverage, no rebalancing, no compounded fees.</li>
+        </ul>
+        <p class="footnote">
+          Fee share is deliberately conservative for narrow ranges and does not assume you out-compete
+          other LPs. TVL is held at its entry value. Past pool behaviour does not guarantee future returns.
+        </p>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-left">
+      <span class="cg-badge"><span class="cg-glyph">CG</span> Data by CoinGecko API</span>
+      <span class="muted">Pool OHLCV, volume, TVL and trades from the CoinGecko onchain API · Solana mainnet RPC · Jupiter quotes</span>
+    </div>
+    <div class="footer-right muted">RangeLedger is an analysis tool, not financial advice. Running it spends no funds.</div>
+  </footer>
+
+  <div class="loading" id="loading" hidden>
+    <div class="loading-card">
+      <div class="spinner"></div>
+      <div>
+        <strong id="loading-title">Backtesting position</strong>
+        <span class="muted" id="loading-sub">Fetching pool history from CoinGecko…</span>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
